@@ -3,7 +3,7 @@
 
   # Renovate's nix manager keeps flake.lock current (weekly lockFileMaintenance)
   # and proposes release-branch bumps for this ref.
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
   outputs =
     { nixpkgs, ... }:
