@@ -45,6 +45,12 @@ the `.unf` is still written and the job exits non-zero.
 - Supports `readOnlyRootFilesystem: true` — `/tmp` must be writable
 - ENTRYPOINT runs the backup script with no arguments
 
+A Nix-built variant (pilot) is published to the same package as
+`nix-YYYY-MM-DD-N` and `nix-latest`. It holds only the tools the script
+needs, from nixpkgs, with no distro base, and ships **no** `/tmp`: mount one
+(`emptyDir` in Kubernetes, `--tmpfs /tmp:mode=1777` with `docker run`).
+Build it locally with `nix build .#unifi-backup && ./result | docker load`.
+
 ## Environment variables
 
 The secret accepts **either** the plain env var **or** the `*_FILE` form
@@ -102,6 +108,9 @@ docker run --rm \
   -v "$(pwd)/backups:/backup" \
   ghcr.io/drzero42/unifi-backup:latest
 ```
+
+For a `nix-` tag, add `--tmpfs /tmp:mode=1777`. Without `mode=1777`, Docker
+mounts `/tmp` root-owned and the non-root user can't write to it.
 
 ## Recovery
 

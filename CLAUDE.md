@@ -4,8 +4,9 @@ Container images I build and publish for my own use. Each image lives in its own
 
 ## Layout
 
-- `images/<name>/` — one directory per image, containing a `Dockerfile` plus any context files. The directory name is the image name.
-- `.github/workflows/build.yml` — CI that discovers images, builds them on every push/PR, and pushes to `ghcr.io/<owner>/<name>` on `main`.
+- `images/<name>/` — one directory per image, containing a `Dockerfile` and/or a `default.nix` plus any context files. The directory name is the image name.
+- `flake.nix` / `flake.lock` — Nix builds (pilot, see below), pinned to a NixOS release branch. Exposes `packages.x86_64-linux.<name>` for each image with a `default.nix`, plus `skopeo`. devenv keeps its own nixpkgs and is only the dev shell.
+- `.github/workflows/build.yml` — CI that discovers images, builds them on every push/PR, and pushes to `ghcr.io/<owner>/<name>` on `main`. One matrix leg per builder: `docker` for a `Dockerfile`, `nix` for a `default.nix`.
 
 ## Building locally
 
@@ -15,9 +16,25 @@ Docker, buildx, and git come from the host — not from devenv. The devenv scaff
 docker buildx build -t <name>:dev images/<name>
 ```
 
+Nix-built images (`dockerTools.streamLayeredImage`, so the result is a script that streams the tarball):
+
+```sh
+nix build .#<name> && ./result | docker load
+```
+
 ## Publishing
 
 CI handles publishing — on push to `main`, each image is tagged `YYYY-MM-DD-N` (N starts at 1 and increments per same-day rebuild) and `latest`, then pushed to `ghcr.io/<owner>/<name>`. PRs build but do not push. Consumers should pin by tag and digest.
+
+Nix builds (pilot): push to the same package as `nix-YYYY-MM-DD-N` and `nix-latest`, with their own counter. The push is skipped when the image config digest equals the current `nix-latest`, so a lock bump that doesn't change the closure creates no tag. `skopeo` runs from the flake (`nix run .#skopeo`), not from the runner.
+
+## Nix pilot
+
+`unifi-backup` is built both ways while the Nix build is proved (issue #21); both builds share `backup.sh` and `RECOVERY.md.tmpl`. Nix images hold only the closure: no distro base, no package manager, no writable `/tmp` (the runtime mounts one: `emptyDir` in the cluster, `--tmpfs /tmp:mode=1777` locally). Tool versions come from nixpkgs, with no per-tool pins.
+
+Updates: Renovate's `nix` manager opens a weekly `lockFileMaintenance` PR for `flake.lock` that auto-merges once the `build-ok` check is green; the NixOS release-branch bump in `flake.nix` comes as a separate PR that never auto-merges.
+
+Cutover (deleting the `Dockerfile`, Nix taking the unprefixed tags) is a separate change with its own exit criteria in #21.
 
 ## Adding a new image
 
