@@ -1,5 +1,4 @@
-# Nix build of the unifi-backup image (pilot, published as nix-* tags).
-# Shares backup.sh and RECOVERY.md.tmpl with the Dockerfile build.
+# The unifi-backup image, built from nixpkgs with no distro base.
 #
 #   nix build .#unifi-backup && ./result | docker load
 {
