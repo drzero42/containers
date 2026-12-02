@@ -21,16 +21,23 @@ jobs:
       - id: list
         run: |
           shopt -s nullglob
-          names=()
+          # One matrix entry per (image, builder): docker for a Dockerfile,
+          # nix for a default.nix (exposed as packages.<system>.<image> in flake.nix).
+          entries=()
           for dir in images/*/; do
-            [ -f "${dir}Dockerfile" ] || continue
-            names+=("$(basename "$dir")")
+            name=$(basename "$dir")
+            if [ -f "${dir}Dockerfile" ]; then
+              entries+=("{\"image\":\"${name}\",\"builder\":\"docker\"}")
+            fi
+            if [ -f "${dir}default.nix" ]; then
+              entries+=("{\"image\":\"${name}\",\"builder\":\"nix\"}")
+            fi
           done
-          if [ ${#names[@]} -eq 0 ]; then
+          if [ ${#entries[@]} -eq 0 ]; then
             echo "has_images=false" >> "$GITHUB_OUTPUT"
             echo "images=[]" >> "$GITHUB_OUTPUT"
           else
-            printf -v json '"%s",' "${names[@]}"
+            printf -v json '%s,' "${entries[@]}"
             echo "has_images=true" >> "$GITHUB_OUTPUT"
             echo "images=[${json%,}]" >> "$GITHUB_OUTPUT"
           fi
@@ -42,11 +49,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.discover.outputs.images) }}
+        include: ${{ fromJSON(needs.discover.outputs.images) }}
     steps:
       - uses: actions/checkout@v7
 
       - uses: docker/setup-buildx-action@v4
+        if: matrix.builder == 'docker'
+
+      # cache.nixos.org only: everything the images need is served prebuilt.
+      - uses: cachix/install-nix-action@v32
+        if: matrix.builder == 'nix'
+        with:
+          github_access_token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Log in to GHCR
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -67,22 +81,31 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/${owner}/${{ matrix.image }}"
           short_sha="${GITHUB_SHA::7}"
+          # The nix builder publishes to the same package under nix-* tags, so its
+          # counter and latest never collide with the Dockerfile build's.
+          prefix=""
+          if [ "${{ matrix.builder }}" = "nix" ]; then
+            prefix="nix-"
+          fi
           if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
             date_today=$(date -u +%F)
             # crane ls exits non-zero on a not-yet-published image; that's expected on first push.
             existing=$(crane ls "${image}" 2>/dev/null \
-              | grep -E "^${date_today}-[0-9]+$" \
-              | sed "s/^${date_today}-//" \
+              | grep -E "^${prefix}${date_today}-[0-9]+$" \
+              | sed "s/^${prefix}${date_today}-//" \
               | sort -n \
               | tail -1 || true)
             n=$(( ${existing:-0} + 1 ))
-            tag="${date_today}-${n}"
-            echo "tags=${image}:${tag},${image}:latest" >> "$GITHUB_OUTPUT"
+            tag="${prefix}${date_today}-${n}"
+            echo "tags=${image}:${tag},${image}:${prefix}latest" >> "$GITHUB_OUTPUT"
+            echo "image=${image}" >> "$GITHUB_OUTPUT"
+            echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+            echo "latest_tag=${prefix}latest" >> "$GITHUB_OUTPUT"
             echo "load_tag=${image}:${tag}" >> "$GITHUB_OUTPUT"
             echo "push=true" >> "$GITHUB_OUTPUT"
           else
-            echo "tags=${image}:pr-${short_sha}" >> "$GITHUB_OUTPUT"
-            echo "load_tag=${image}:pr-${short_sha}" >> "$GITHUB_OUTPUT"
+            echo "tags=${image}:pr-${prefix}${short_sha}" >> "$GITHUB_OUTPUT"
+            echo "load_tag=${image}:pr-${prefix}${short_sha}" >> "$GITHUB_OUTPUT"
             echo "push=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -90,9 +113,11 @@ jobs:
       # so a Renovate version bump builds green even though Renovate can't update
       # the checksum itself. The persist-checksums job pushes the fix back.
       - name: Sync pinned checksums
+        if: matrix.builder == 'docker'
         run: bash scripts/sync-checksums.sh "images/${{ matrix.image }}/Dockerfile"
 
       - name: Build (load locally for smoke test)
+        if: matrix.builder == 'docker'
         uses: docker/build-push-action@v7
         with:
           context: images/${{ matrix.image }}
@@ -100,6 +125,17 @@ jobs:
           tags: ${{ steps.tags.outputs.load_tag }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,scope=${{ matrix.image }},mode=max
+
+      # streamLayeredImage builds a script that writes the image tarball. Keep
+      # the tarball: skopeo reads its config digest and pushes from it.
+      - name: Build with Nix (load locally for smoke test)
+        if: matrix.builder == 'nix'
+        run: |
+          set -euo pipefail
+          out=$(nix build --print-build-logs --print-out-paths ".#${{ matrix.image }}")
+          "$out" > "${RUNNER_TEMP}/image.tar"
+          loaded=$(docker load < "${RUNNER_TEMP}/image.tar" | sed -n 's/^Loaded image: //p')
+          docker tag "$loaded" "${{ steps.tags.outputs.load_tag }}"
 
       - name: Smoke test entrypoint
         if: contains(fromJSON('["bitwarden-backup", "unifi-backup"]'), matrix.image)
@@ -133,7 +169,7 @@ jobs:
           echo "plugin smoke OK"
 
       - name: Push
-        if: steps.tags.outputs.push == 'true'
+        if: steps.tags.outputs.push == 'true' && matrix.builder == 'docker'
         uses: docker/build-push-action@v7
         with:
           context: images/${{ matrix.image }}
@@ -141,6 +177,52 @@ jobs:
           tags: ${{ steps.tags.outputs.tags }}
           cache-from: type=gha,scope=${{ matrix.image }}
           cache-to: type=gha,scope=${{ matrix.image }},mode=max
+
+      # skopeo comes from the flake's nixpkgs so CI and local runs use the same
+      # version. Compare config digests, not manifest digests: skopeo compresses
+      # the layers on push, so the registry's manifest digest isn't something the
+      # build produces. An unchanged closure (e.g. a lock bump that moves nothing
+      # this image uses) therefore creates no new tag.
+      - name: Push with skopeo
+        if: steps.tags.outputs.push == 'true' && matrix.builder == 'nix'
+        env:
+          IMAGE: ${{ steps.tags.outputs.image }}
+          TAG: ${{ steps.tags.outputs.tag }}
+          LATEST_TAG: ${{ steps.tags.outputs.latest_tag }}
+          REGISTRY_USER: ${{ github.actor }}
+          REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          skopeo() { nix run .#skopeo -- "$@"; }
+          printf '%s' "$REGISTRY_PASSWORD" \
+            | skopeo login --username "$REGISTRY_USER" --password-stdin ghcr.io
+          archive="docker-archive:${RUNNER_TEMP}/image.tar"
+          local_digest=$(skopeo inspect --raw "$archive" | jq -r .config.digest)
+          # Fails on the first run, before ${LATEST_TAG} exists: then push.
+          remote_digest=$(skopeo inspect --raw "docker://${IMAGE}:${LATEST_TAG}" 2>/dev/null \
+            | jq -r .config.digest || true)
+          echo "config digest: local ${local_digest}, ${LATEST_TAG} ${remote_digest:-<none>}"
+          if [ "$local_digest" = "$remote_digest" ]; then
+            echo "unchanged since ${LATEST_TAG}; not pushing"
+            exit 0
+          fi
+          skopeo copy "$archive" "docker://${IMAGE}:${TAG}"
+          skopeo copy "docker://${IMAGE}:${TAG}" "docker://${IMAGE}:${LATEST_TAG}"
+
+  # The one check the ruleset on main requires (so auto-merge has something to
+  # wait for). Matrix job names change whenever an image or builder is added, so
+  # this aggregate stands in for them.
+  build-ok:
+    needs: build
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require a successful build
+        run: |
+          if [ "${{ needs.build.result }}" != "success" ]; then
+            echo "build result: ${{ needs.build.result }}" >&2
+            exit 1
+          fi
 
   # On a same-repo PR (e.g. Renovate's version bumps), commit any checksum the
   # build had to recompute back onto the PR branch, so the merged source pins the

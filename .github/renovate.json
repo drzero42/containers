@@ -2,6 +2,14 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
   "gitIgnoredAuthors": ["41898282+github-actions[bot]@users.noreply.github.com"],
+  "nix": {
+    "enabled": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "automerge": true,
+    "description": "Weekly flake.lock refresh within the pinned NixOS release branch. automerge sits here, not at top level, so the release-branch bump in flake.nix (nixos-YY.MM) never auto-merges. GitHub auto-merge (platformAutomerge) does the merge once the build-ok check, required by the ruleset on main, is green."
+  },
   "customManagers": [
     {
       "customType": "regex",

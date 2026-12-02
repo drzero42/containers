@@ -4,3 +4,4 @@ devenv.local.nix
 devenv.local.yaml
 
 .env
+result
