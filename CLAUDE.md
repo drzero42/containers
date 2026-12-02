@@ -32,7 +32,7 @@ Nix-built images are pushed with `skopeo` from the flake (`nix run .#skopeo`), n
 
 `unifi-backup` is built with Nix (`images/unifi-backup/default.nix`, issue #21); the others still use a `Dockerfile`. Nix images hold only the closure: no distro base, no package manager, no writable `/tmp` (the runtime mounts one: `emptyDir` in the cluster, `--tmpfs /tmp:mode=1777` locally). Tool versions come from nixpkgs, with no per-tool pins. Older `nix-YYYY-MM-DD-N` / `nix-latest` tags in GHCR are from the pilot and no longer move.
 
-Updates: Renovate's `nix` manager opens a weekly `lockFileMaintenance` PR for `flake.lock` that auto-merges once the `build-ok` check is green; the NixOS release-branch bump in `flake.nix` comes as a separate PR that never auto-merges.
+Updates: Renovate's `nix` manager opens a weekly `lockFileMaintenance` PR for `flake.lock` that auto-merges once the `build-ok` check is green; the NixOS release-branch bump in `flake.nix` is detected by Renovate but its PR fails to open, so `.github/workflows/nixos-release-check.yml` checks weekly and opens an issue when a newer `nixos-YY.MM` branch exists. Do that bump by hand in a PR; it never auto-merges.
 
 ## Adding a new image
 
