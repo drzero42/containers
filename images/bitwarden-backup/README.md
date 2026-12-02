@@ -13,9 +13,11 @@ intentional refresh story.
 ## Image
 
 - Registry: `ghcr.io/drzero42/bitwarden-backup`
-- Base: `chainguard/wolfi-base` (digest-pinned)
+- Built with Nix (`default.nix`): no distro base, only `bw`, `age`,
+  `age-plugin-yubikey`, bash, coreutils and findutils from nixpkgs
 - User: UID 1000, GID 1000 (non-root)
-- Supports `readOnlyRootFilesystem: true` — `/tmp` must be writable
+- Supports `readOnlyRootFilesystem: true`. The image ships no `/tmp`: mount
+  one (an `emptyDir` in Kubernetes, `--tmpfs /tmp:mode=1777` with Docker)
 - ENTRYPOINT runs the backup script with no arguments
 
 ## Environment variables
@@ -132,7 +134,7 @@ behavior (a new email every run).
 ## Local run
 
 ```sh
-docker run --rm \
+docker run --rm --tmpfs /tmp:mode=1777 \
   -e BW_SERVER=https://vault.bitwarden.eu \
   -e BW_APPID="$BW_APPID" \
   -e BW_CLIENTID="$BW_CLIENTID" \

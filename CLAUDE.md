@@ -30,7 +30,7 @@ Nix-built images are pushed with `skopeo` from the flake (`nix run .#skopeo`), n
 
 ## Nix images
 
-`unifi-backup` is built with Nix (`images/unifi-backup/default.nix`, issue #21); the others still use a `Dockerfile`. Nix images hold only the closure: no distro base, no package manager, no writable `/tmp` (the runtime mounts one: `emptyDir` in the cluster, `--tmpfs /tmp:mode=1777` locally). Tool versions come from nixpkgs, with no per-tool pins. Older `nix-YYYY-MM-DD-N` / `nix-latest` tags in GHCR are from the pilot and no longer move.
+`unifi-backup` (issue #21) and `bitwarden-backup` are built with Nix; `tracearr-tautulli-shim` still uses a `Dockerfile`. Nix images hold only the closure: no distro base, no package manager, no writable `/tmp` (the runtime mounts one: `emptyDir` in the cluster, `--tmpfs /tmp:mode=1777` locally). Tool versions come from nixpkgs, with no per-tool pins. Older `nix-YYYY-MM-DD-N` / `nix-latest` tags in GHCR are from the pilot and no longer move.
 
 Updates: Renovate's `nix` manager opens a weekly `lockFileMaintenance` PR for `flake.lock` that auto-merges once the `build-ok` check is green; the NixOS release-branch bump in `flake.nix` is detected by Renovate but its PR fails to open, so `.github/workflows/nixos-release-check.yml` checks weekly and opens an issue when a newer `nixos-YY.MM` branch exists. Do that bump by hand in a PR; it never auto-merges.
 
@@ -42,7 +42,7 @@ Updates: Renovate's `nix` manager opens a weekly `lockFileMaintenance` PR for `f
 ## Conventions
 
 - Secrets: every secret input on a k8s-bound image accepts both `FOO` env var and `FOO_FILE` (path to mounted Secret volume); both set is an error. Files are preferred for security — env vars are the fallback for local runs.
-- Pinned downloads: a release pinned by `ARG <X>_VERSION` + `ARG <X>_SHA256` gets a `# checksum-sync: sha256Arg=<X>_SHA256 url=<download-url with ${VERSION} refs>` annotation right after the SHA arg. Renovate bumps only the version (it can't track these hashes — `cli-v` tags vs bare-version asset names defeat its digest support). `scripts/sync-checksums.sh` recomputes the hash from the pinned version; CI runs it before each build (so a bump builds green) and the `persist-checksums` job commits the corrected hash onto the PR branch. That commit is authored by `github-actions[bot]`, whose email is in `renovate.json`'s `gitIgnoredAuthors` so Renovate doesn't treat the branch as foreign-edited and stop managing it (its `keepUpdatedLabel` does NOT cover bot edits — `gitIgnoredAuthors` is the right knob). Tradeoff: the build-time `sha256sum -c` still guards against corrupted downloads, but auto-sync adopts whatever bytes upstream serves at bump time rather than detecting upstream re-publishing a version.
+- No pinned release downloads: tools come from nixpkgs (Nix images) or the base image. The checksum-sync machinery that pinned `bw` and `age-plugin-yubikey` downloads (`scripts/sync-checksums.sh`, the `persist-checksums` job, Renovate's regex manager) was removed when `bitwarden-backup` moved to Nix; revive it from git history if a Dockerfile ever needs a pinned download again.
 
 ## Intentionally not here
 
