@@ -13,7 +13,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "fileMatch": ["^images/[^/]+/Dockerfile$"],
+      "managerFilePatterns": ["/^images/[^/]+/Dockerfile$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>.+?) depName=(?<depName>.+?)(?: versioning=(?<versioning>.+?))?(?: extractVersion=(?<extractVersion>.+?))?\\s+ARG \\w+=(?<currentValue>.+?)\\s"
       ],
