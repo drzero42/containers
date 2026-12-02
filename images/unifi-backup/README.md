@@ -40,15 +40,14 @@ the `.unf` is still written and the job exits non-zero.
 ## Image
 
 - Registry: `ghcr.io/drzero42/unifi-backup`
-- Base: `chainguard/wolfi-base` (digest-pinned)
+- Built with Nix (`default.nix`): only the tools the script needs, from
+  nixpkgs, with no distro base and no package manager
 - User: UID 1000, GID 1000 (non-root)
-- Supports `readOnlyRootFilesystem: true` — `/tmp` must be writable
+- Supports `readOnlyRootFilesystem: true`. The image ships **no** `/tmp`:
+  mount one (`emptyDir` in Kubernetes, `--tmpfs /tmp:mode=1777` with
+  `docker run`)
 - ENTRYPOINT runs the backup script with no arguments
 
-A Nix-built variant (pilot) is published to the same package as
-`nix-YYYY-MM-DD-N` and `nix-latest`. It holds only the tools the script
-needs, from nixpkgs, with no distro base, and ships **no** `/tmp`: mount one
-(`emptyDir` in Kubernetes, `--tmpfs /tmp:mode=1777` with `docker run`).
 Build it locally with `nix build .#unifi-backup && ./result | docker load`.
 
 ## Environment variables
@@ -99,6 +98,7 @@ pin then, or the job fails.
 
 ```sh
 docker run --rm \
+  --tmpfs /tmp:mode=1777 \
   -e UNIFI_HOST=192.168.1.1 \
   -e UNIFI_USERNAME=backup \
   -e UNIFI_PASSWORD_FILE=/secrets/password \
@@ -109,8 +109,8 @@ docker run --rm \
   ghcr.io/drzero42/unifi-backup:latest
 ```
 
-For a `nix-` tag, add `--tmpfs /tmp:mode=1777`. Without `mode=1777`, Docker
-mounts `/tmp` root-owned and the non-root user can't write to it.
+Without `mode=1777`, Docker mounts `/tmp` root-owned and the non-root user
+can't write to it.
 
 ## Recovery
 

@@ -21,15 +21,18 @@ jobs:
       - id: list
         run: |
           shopt -s nullglob
-          # One matrix entry per (image, builder): docker for a Dockerfile,
-          # nix for a default.nix (exposed as packages.<system>.<image> in flake.nix).
+          # One matrix entry per image: builder docker for a Dockerfile, nix for a
+          # default.nix (exposed as packages.<system>.<image> in flake.nix). Both
+          # builders publish the same tags, so an image may have only one.
           entries=()
           for dir in images/*/; do
             name=$(basename "$dir")
-            if [ -f "${dir}Dockerfile" ]; then
+            if [ -f "${dir}Dockerfile" ] && [ -f "${dir}default.nix" ]; then
+              echo "::error::${dir} has both a Dockerfile and a default.nix; keep one" >&2
+              exit 1
+            elif [ -f "${dir}Dockerfile" ]; then
               entries+=("{\"image\":\"${name}\",\"builder\":\"docker\"}")
-            fi
-            if [ -f "${dir}default.nix" ]; then
+            elif [ -f "${dir}default.nix" ]; then
               entries+=("{\"image\":\"${name}\",\"builder\":\"nix\"}")
             fi
           done
@@ -81,31 +84,24 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/${owner}/${{ matrix.image }}"
           short_sha="${GITHUB_SHA::7}"
-          # The nix builder publishes to the same package under nix-* tags, so its
-          # counter and latest never collide with the Dockerfile build's.
-          prefix=""
-          if [ "${{ matrix.builder }}" = "nix" ]; then
-            prefix="nix-"
-          fi
           if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
             date_today=$(date -u +%F)
             # crane ls exits non-zero on a not-yet-published image; that's expected on first push.
             existing=$(crane ls "${image}" 2>/dev/null \
-              | grep -E "^${prefix}${date_today}-[0-9]+$" \
-              | sed "s/^${prefix}${date_today}-//" \
+              | grep -E "^${date_today}-[0-9]+$" \
+              | sed "s/^${date_today}-//" \
               | sort -n \
               | tail -1 || true)
             n=$(( ${existing:-0} + 1 ))
-            tag="${prefix}${date_today}-${n}"
-            echo "tags=${image}:${tag},${image}:${prefix}latest" >> "$GITHUB_OUTPUT"
+            tag="${date_today}-${n}"
+            echo "tags=${image}:${tag},${image}:latest" >> "$GITHUB_OUTPUT"
             echo "image=${image}" >> "$GITHUB_OUTPUT"
             echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-            echo "latest_tag=${prefix}latest" >> "$GITHUB_OUTPUT"
             echo "load_tag=${image}:${tag}" >> "$GITHUB_OUTPUT"
             echo "push=true" >> "$GITHUB_OUTPUT"
           else
-            echo "tags=${image}:pr-${prefix}${short_sha}" >> "$GITHUB_OUTPUT"
-            echo "load_tag=${image}:pr-${prefix}${short_sha}" >> "$GITHUB_OUTPUT"
+            echo "tags=${image}:pr-${short_sha}" >> "$GITHUB_OUTPUT"
+            echo "load_tag=${image}:pr-${short_sha}" >> "$GITHUB_OUTPUT"
             echo "push=false" >> "$GITHUB_OUTPUT"
           fi
 
@@ -188,7 +184,6 @@ jobs:
         env:
           IMAGE: ${{ steps.tags.outputs.image }}
           TAG: ${{ steps.tags.outputs.tag }}
-          LATEST_TAG: ${{ steps.tags.outputs.latest_tag }}
           REGISTRY_USER: ${{ github.actor }}
           REGISTRY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -198,16 +193,16 @@ jobs:
             | skopeo login --username "$REGISTRY_USER" --password-stdin ghcr.io
           archive="docker-archive:${RUNNER_TEMP}/image.tar"
           local_digest=$(skopeo inspect --raw "$archive" | jq -r .config.digest)
-          # Fails on the first run, before ${LATEST_TAG} exists: then push.
-          remote_digest=$(skopeo inspect --raw "docker://${IMAGE}:${LATEST_TAG}" 2>/dev/null \
+          # Fails on the first run, before latest exists: then push.
+          remote_digest=$(skopeo inspect --raw "docker://${IMAGE}:latest" 2>/dev/null \
             | jq -r .config.digest || true)
-          echo "config digest: local ${local_digest}, ${LATEST_TAG} ${remote_digest:-<none>}"
+          echo "config digest: local ${local_digest}, latest ${remote_digest:-<none>}"
           if [ "$local_digest" = "$remote_digest" ]; then
-            echo "unchanged since ${LATEST_TAG}; not pushing"
+            echo "unchanged since latest; not pushing"
             exit 0
           fi
           skopeo copy "$archive" "docker://${IMAGE}:${TAG}"
-          skopeo copy "docker://${IMAGE}:${TAG}" "docker://${IMAGE}:${LATEST_TAG}"
+          skopeo copy "docker://${IMAGE}:${TAG}" "docker://${IMAGE}:latest"
 
   # The one check the ruleset on main requires (so auto-merge has something to
   # wait for). Matrix job names change whenever an image or builder is added, so
