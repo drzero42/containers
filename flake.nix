@@ -13,6 +13,7 @@
     in
     {
       packages.${system} = {
+        bitwarden-backup = pkgs.callPackage ./images/bitwarden-backup/default.nix { };
         unifi-backup = pkgs.callPackage ./images/unifi-backup/default.nix { };
         # Run through `nix run .#skopeo` in CI so CI and local runs share the
         # version pinned by flake.lock.

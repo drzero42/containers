@@ -1,7 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
-  "gitIgnoredAuthors": ["41898282+github-actions[bot]@users.noreply.github.com"],
   "nix": {
     "enabled": true
   },
@@ -9,36 +8,5 @@
     "enabled": true,
     "automerge": true,
     "description": "Weekly flake.lock refresh within the pinned NixOS release branch. automerge sits here, not at top level, so the release-branch bump in flake.nix (nixos-YY.MM) never auto-merges. GitHub auto-merge (platformAutomerge) does the merge once the build-ok check, required by the ruleset on main, is green."
-  },
-  "customManagers": [
-    {
-      "customType": "regex",
-      "managerFilePatterns": ["/^images/[^/]+/Dockerfile$/"],
-      "matchStrings": [
-        "# renovate: datasource=(?<datasource>.+?) depName=(?<depName>.+?)(?: versioning=(?<versioning>.+?))?(?: extractVersion=(?<extractVersion>.+?))?\\s+ARG \\w+=(?<currentValue>.+?)\\s"
-      ],
-      "versioningTemplate": "{{#if versioning}}{{versioning}}{{else}}semver{{/if}}"
-    }
-  ],
-  "packageRules": [
-    {
-      "matchManagers": ["custom.regex"],
-      "matchDepNames": ["bitwarden/clients"],
-      "groupName": "bitwarden-cli",
-      "commitMessageTopic": "bitwarden CLI",
-      "description": "Renovate bumps BW_VERSION only; the matching BW_SHA256 cannot be tracked (the cli-v tag vs bare-version asset name defeats github-release-attachments digest support). CI's sync-checksums step recomputes and commits the hash onto the PR branch; gitIgnoredAuthors (top level) keeps Renovate from treating that bot commit as a foreign edit and blocking the branch."
-    },
-    {
-      "matchManagers": ["dockerfile"],
-      "matchPackageNames": ["chainguard/wolfi-base"],
-      "groupName": "wolfi-base",
-      "commitMessageTopic": "wolfi-base"
-    },
-    {
-      "matchManagers": ["custom.regex"],
-      "matchDepNames": ["str4d/age-plugin-yubikey"],
-      "enabled": false,
-      "description": "Pinned manually: upstream stopped publishing x86_64-linux release assets at v0.5.1. Bump AGE_PLUGIN_YUBIKEY_VERSION + AGE_PLUGIN_YUBIKEY_SHA256 by hand and re-enable this rule once Linux binaries resume."
-    }
-  ]
+  }
 }

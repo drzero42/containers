@@ -105,13 +105,6 @@ jobs:
             echo "push=false" >> "$GITHUB_OUTPUT"
           fi
 
-      # Recompute pinned *_SHA256 args from the pinned version before building,
-      # so a Renovate version bump builds green even though Renovate can't update
-      # the checksum itself. The persist-checksums job pushes the fix back.
-      - name: Sync pinned checksums
-        if: matrix.builder == 'docker'
-        run: bash scripts/sync-checksums.sh "images/${{ matrix.image }}/Dockerfile"
-
       - name: Build (load locally for smoke test)
         if: matrix.builder == 'docker'
         uses: docker/build-push-action@v7
@@ -163,6 +156,21 @@ jobs:
             exit 1
           fi
           echo "plugin smoke OK"
+
+      # bw runs on Node and needs a writable app-data dir, so run it as the
+      # cluster does: read-only root, tmpfs on /tmp.
+      - name: Smoke test bw
+        if: matrix.image == 'bitwarden-backup'
+        run: |
+          set -euo pipefail
+          out=$(docker run --rm --read-only --tmpfs /tmp:mode=1777 \
+            --entrypoint bw "${{ steps.tags.outputs.load_tag }}" --version 2>/dev/null)
+          echo "bw $out"
+          if ! echo "$out" | grep -qE '^[0-9]{4}\.[0-9]+\.[0-9]+$'; then
+            echo "ERROR: bw --version output unexpected" >&2
+            exit 1
+          fi
+          echo "bw smoke OK"
 
       - name: Push
         if: steps.tags.outputs.push == 'true' && matrix.builder == 'docker'
@@ -218,34 +226,3 @@ jobs:
             echo "build result: ${{ needs.build.result }}" >&2
             exit 1
           fi
-
-  # On a same-repo PR (e.g. Renovate's version bumps), commit any checksum the
-  # build had to recompute back onto the PR branch, so the merged source pins the
-  # correct hash. Runs only after a green build. This commit's author is listed in
-  # renovate.json's gitIgnoredAuthors so Renovate doesn't treat the branch as
-  # edited-by-a-stranger and stop managing it.
-  persist-checksums:
-    needs: build
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.ref }}
-
-      - name: Sync pinned checksums
-        run: bash scripts/sync-checksums.sh
-
-      - name: Commit & push if changed
-        run: |
-          set -euo pipefail
-          if [ -z "$(git status --porcelain)" ]; then
-            echo "checksums already in sync"
-            exit 0
-          fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -am "chore: sync pinned checksums"
-          git push origin "HEAD:${{ github.event.pull_request.head.ref }}"
